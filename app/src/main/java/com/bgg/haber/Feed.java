@@ -20,6 +20,65 @@ class Feed {
     private static final String[][] AGENDA = {{"NTV", "https://www.ntv.com.tr/turkiye.rss"}, {"TRT Haber", "https://www.trthaber.com/gundem_articles.rss"}};
     private static final Locale TR = new Locale("tr");
 
+    // {sekme adı, arama sözü}
+    private static final String[][] TEAMS = {{"Galatasaray", "Galatasaray"}, {"Fenerbahçe", "Fenerbahçe"}, {"Beşiktaş", "Beşiktaş"},
+        {"Trabzonspor", "Trabzonspor"}, {"Çorumspor", "Çorum FK"}};
+
+    private static List<Item> sport(String[][] teams) throws Exception {
+        List<Item> all = new ArrayList<>();
+        Exception error = null;
+        for (String[] team : teams) {
+            List<Item> found = new ArrayList<>();
+            for (String base : new String[]{"https://www.bing.com/news/search?format=rss&setlang=tr&cc=TR&q=",
+                    "https://news.google.com/rss/search?hl=tr&gl=TR&ceid=TR:tr&q="}) {
+                try { found = fetch(new String[][]{{team[0], base + Uri.encode(team[1])}}); }
+                catch (Exception e) { error = e; }
+                if (!found.isEmpty()) break;
+            }
+            Collections.sort(found, (a, b) -> Long.compare(b.time, a.time));
+            all.addAll(found.subList(0, Math.min(found.size(), teams.length == 1 ? 40 : 10)));
+        }
+        if (all.isEmpty() && error != null) throw error;
+        Collections.sort(all, (a, b) -> Long.compare(b.time, a.time));
+        return all;
+    }
+
+    // Süper Lig puan durumu (ESPN'in herkese açık, resmi olmayan veri adresi)
+    static String standings() throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL("https://site.api.espn.com/apis/v2/sports/soccer/tur.1/standings").openConnection();
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(8000);
+        String json;
+        try (InputStream in = c.getInputStream(); Scanner s = new Scanner(in, "UTF-8")) {
+            json = s.useDelimiter("\\A").next();
+        } finally { c.disconnect(); }
+        org.json.JSONArray entries = new org.json.JSONObject(json).getJSONArray("children").getJSONObject(0)
+            .getJSONObject("standings").getJSONArray("entries");
+        String[] keys = {"gamesPlayed", "wins", "ties", "losses", "pointDifferential", "points"};
+        List<String[]> rows = new ArrayList<>();
+        for (int k = 0; k < entries.length(); k++) {
+            org.json.JSONObject entry = entries.getJSONObject(k);
+            org.json.JSONArray stats = entry.getJSONArray("stats");
+            Map<String, String> values = new HashMap<>();
+            for (int n = 0; n < stats.length(); n++)
+                values.put(stats.getJSONObject(n).optString("name"), stats.getJSONObject(n).optString("displayValue"));
+            String[] row = new String[keys.length + 2];
+            row[0] = values.getOrDefault("rank", String.valueOf(k + 1));
+            row[1] = entry.getJSONObject("team").getString("displayName");
+            for (int n = 0; n < keys.length; n++) row[n + 2] = values.getOrDefault(keys[n], "-");
+            rows.add(row);
+        }
+        Collections.sort(rows, (a, b) -> Integer.compare(Integer.parseInt(a[0]), Integer.parseInt(b[0])));
+        Pattern mine = Pattern.compile("(?iu)galatasaray|fenerbah|be[sş]ikta[sş]|trabzon|[cç]orum");
+        StringBuilder h = new StringBuilder("<table><tr><th>#</th><th>Takım</th><th>O</th><th>G</th><th>B</th><th>M</th><th>Av</th><th>P</th></tr>");
+        for (String[] row : rows) {
+            h.append(mine.matcher(row[1]).find() ? "<tr class='b'>" : "<tr>");
+            for (String cell : row) h.append("<td>").append(android.text.TextUtils.htmlEncode(cell)).append("</td>");
+            h.append("</tr>");
+        }
+        return h.append("</table><p><small>Kaynak: ESPN</small></p>").toString();
+    }
+
     private static String words(String tab) {
         switch (tab) {
             case "Meta": return "meta|whatsapp|threads";
@@ -36,6 +95,8 @@ class Feed {
     static List<Item> load(String tab) throws Exception {
         boolean search = tab.startsWith("?"), last = tab.equals("Son Dakika"), agenda = tab.equals("Gündem");
         if (search) return search(tab.substring(1), new ArrayList<>());
+        if (tab.equals("Spor")) return sport(TEAMS);
+        for (String[] team : TEAMS) if (team[0].equals(tab)) return sport(new String[][]{team});
         List<Item> all = fetch(last ? LAST : agenda ? AGENDA : TECH);
         if (!last && !agenda) {
             // Yalnızca platformların gelişimi: "sosyal medyada ..." türü haberler elenir

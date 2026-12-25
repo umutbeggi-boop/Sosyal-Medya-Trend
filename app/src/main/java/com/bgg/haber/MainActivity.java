@@ -20,7 +20,10 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
     private static final String[] TABS = {"Tümü", "Meta", "Instagram", "TikTok", "YouTube", "X", "LinkedIn", "Facebook"};
     private static final String[] NEWS = {"Son Dakika", "Gündem"};
-    private static final String FAV = "Favoriler";
+    private static final String FAV = "Favoriler", TABLE = "Puan Durumu";
+    private static final String[] SPORT = {"Spor", TABLE, "Galatasaray", "Fenerbahçe", "Beşiktaş", "Trabzonspor", "Çorumspor"};
+    private boolean sport;
+    private String table = "";
     private WebView web;
     private boolean news, night, brick, byTopic = true;
     private String tab = "Tümü", message = "";
@@ -42,7 +45,16 @@ public class MainActivity extends Activity {
                 if ("_gece".equals(s)) { night = !night; save(); show(); }
                 else if ("_duzen".equals(s)) { brick = !brick; save(); show(); }
                 else if ("_sira".equals(s)) { byTopic = !byTopic; show(); }
-                else if ("_sayfa".equals(s)) { news = !news; tab = news ? NEWS[0] : TABS[0]; refresh(); }
+                else if ("_gol".equals(s)) {
+                    boolean on = !prefs().getBoolean("gol", false);
+                    prefs().edit().putBoolean("gol", on).apply();
+                    if (!on) { stopService(new Intent(MainActivity.this, GoalService.class)); getSharedPreferences("skor", MODE_PRIVATE).edit().clear().apply(); }
+                    else goals();
+                    show();
+                }
+                else if ("_spor".equals(s)) { sport = true; news = false; tab = SPORT[0]; refresh(); }
+                else if ("_sosyal".equals(s)) { sport = false; news = false; tab = TABS[0]; refresh(); }
+                else if ("_sayfa".equals(s)) { sport = false; news = !news; tab = news ? NEWS[0] : TABS[0]; refresh(); }
                 else if ("_oku".equals(s)) prompter(Integer.parseInt(u.getQueryParameter("k")));
                 else if ("_fav".equals(s)) toggle(Integer.parseInt(u.getQueryParameter("k")));
                 else { tab = s; refresh(); }
@@ -54,14 +66,17 @@ public class MainActivity extends Activity {
         PeriodicWorkRequest job = new PeriodicWorkRequest.Builder(NewsWorker.class, 15, TimeUnit.MINUTES)
             .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build();
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("haber", ExistingPeriodicWorkPolicy.KEEP, job);
+        if (prefs().getBoolean("gol", false)) goals();
         refresh();
     }
+
+    private void goals() { startForegroundService(new Intent(this, GoalService.class)); }
 
     private final android.os.Handler timer = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             final String wanted = tab;
-            if (!wanted.equals(FAV) && !wanted.startsWith("?")) new Thread(() -> {
+            if (!wanted.equals(FAV) && !wanted.equals(TABLE) && !wanted.startsWith("?")) new Thread(() -> {
                 try {
                     List<Feed.Item> list = Feed.load(wanted);
                     runOnUiThread(() -> {
@@ -146,7 +161,22 @@ public class MainActivity extends Activity {
             return;
         }
         message = "Haberler yükleniyor…";
+        table = "";
         show();
+        if (wanted.equals(TABLE)) {
+            new Thread(() -> {
+                String html = "";
+                try { html = Feed.standings(); } catch (Exception e) { }
+                final String done = html;
+                runOnUiThread(() -> {
+                    if (!wanted.equals(tab)) return;
+                    table = done;
+                    message = "Puan durumu alınamadı. Tekrar deneyin.";
+                    show();
+                });
+            }).start();
+            return;
+        }
         new Thread(() -> {
             List<Feed.Item> found = new ArrayList<>();
             String result = "Haber bulunamadı.";
@@ -190,8 +220,9 @@ public class MainActivity extends Activity {
     }
 
     private String cards() {
+        if (tab.equals(TABLE) && !table.isEmpty()) return table;
         if (items.isEmpty()) return "<p>" + message + "</p>";
-        boolean grouped = byTopic && !news && !tab.equals(FAV) && !tab.startsWith("?");
+        boolean grouped = byTopic && !news && !sport && !tab.equals(FAV) && !tab.startsWith("?");
         StringBuilder out = new StringBuilder("<main>");
         if (grouped) {
             for (int g : new int[]{6, 0, 1, 2, 3, 5, 4, 7}) {
@@ -218,7 +249,7 @@ public class MainActivity extends Activity {
             .append(".t{display:flex;gap:6px;flex-wrap:wrap}.t a{background:#1b2230;border-radius:20px;padding:6px 12px;font-size:13px}")
             .append("form{display:flex;gap:6px;margin:10px 0 4px}input{flex:1;min-width:0;background:#1b2230;color:#fff;border:0;border-radius:20px;padding:9px 14px;font-size:15px}")
             .append("button{background:#ff7a00;border:0;border-radius:20px;padding:0 16px;font-weight:700}")
-            .append("nav{display:flex;overflow-x:auto}nav a{padding:10px 12px;color:#8c97aa}nav a.on{color:#fff;border-bottom:3px solid #ff7a00}")
+            .append("nav{display:flex;overflow-x:auto}nav a{padding:10px 12px;color:#8c97aa;white-space:nowrap}table{width:calc(100% - 16px);margin:10px 8px;border-collapse:collapse;font-size:13px}td,th{padding:8px 3px;text-align:center;border-bottom:1px solid #2a3344}td:nth-child(2){text-align:left}tr.b{background:#ff7a0033;font-weight:700}nav a.on{color:#fff;border-bottom:3px solid #ff7a00}")
             .append("summary{list-style:none;display:flex;justify-content:space-between;align-items:center;background:#1b2230;border-left:4px solid #ff7a00;border-radius:8px;padding:10px 12px;margin:4px 0 10px;font-weight:700;font-size:14px;letter-spacing:.5px}summary::-webkit-details-marker{display:none}summary span{background:#ff7a00;color:#111;border-radius:12px;padding:2px 9px;font-size:12px}main{padding:10px}.g{display:flex;gap:10px;align-items:flex-start}.c{flex:1;min-width:0}")
             .append(".k{background:").append(night ? "#101010e6;border:1px solid #333" : "#141a26;border:1px solid #222b3b")
             .append(";border-radius:14px;overflow:hidden;margin-bottom:10px}.k img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}")
@@ -227,11 +258,12 @@ public class MainActivity extends Activity {
             .append("<header><div class='top'><h1>").append("<svg width='34' height='24' viewBox='0 0 34 24' fill='none' stroke='#ff7a00' stroke-width='2.5' style='vertical-align:-3px;margin-right:8px'><circle cx='17' cy='12' r='2.5' fill='#ff7a00'/><path d='M11 7q-4 5 0 10M23 7q4 5 0 10M6 3q-7 9 0 18M28 3q7 9 0 18'/></svg>BGG NEWS").append("</h1><div class='r'>")
             .append(link("_duzen", brick ? "Liste" : "Tuğla")).append(link("_gece", night ? "Koyu" : "Karbon"))
             .append("</div></div><div class='t'>")
-            .append(link("_sayfa", news ? "Sosyal Medya" : "Son Dakika")).append(link(FAV, FAV)).append(news ? "" : link("_sira", byTopic ? "Zamana göre" : "Platforma göre"))
+            .append(sport ? link("_sosyal", "Sosyal Medya") : "").append(link("_sayfa", news ? "Sosyal Medya" : "Son Dakika"))
+            .append(sport ? link("_gol", prefs().getBoolean("gol", false) ? "⚽ Gol: Açık" : "⚽ Gol: Kapalı") : link("_spor", "Spor")).append(link(FAV, FAV)).append(news || sport ? "" : link("_sira", byTopic ? "Zamana göre" : "Platforma göre"))
             .append("</div><form onsubmit=\"var v=q.value.trim();if(v)location.href='https://tab.local/'+encodeURIComponent('?'+v);return false\">")
             .append("<input name='q' type='search' placeholder='Haber ara' value='")
             .append(tab.startsWith("?") ? TextUtils.htmlEncode(tab.substring(1)) : "").append("'><button>Ara</button></form><nav>");
-        for (String t : news ? NEWS : TABS)
+        for (String t : sport ? SPORT : news ? NEWS : TABS)
             h.append("<a class='").append(t.equals(tab) ? "on" : "").append("' href='https://tab.local/")
              .append(Uri.encode(t)).append("'>").append(t).append("</a>");
         web.loadDataWithBaseURL(null, h + "</nav></header>" + cards(), "text/html", "utf-8", null);
